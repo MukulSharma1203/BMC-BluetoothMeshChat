@@ -1,12 +1,15 @@
 package com.example.bl_mesh_msg;
 
 import android.Manifest;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.Button;
-import android.widget.EditText;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -18,153 +21,216 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.bl_mesh_msg.mesh.MeshManager;
-import com.example.bl_mesh_msg.model.Message;
-import com.example.bl_mesh_msg.model.MessageAdapter;
+import com.example.bl_mesh_msg.model.PeerNode;
+import com.example.bl_mesh_msg.service.MeshForegroundService;
+import com.example.bl_mesh_msg.ui.AuditLogActivity;
+import com.example.bl_mesh_msg.ui.ChatActivity;
+import com.example.bl_mesh_msg.ui.LoginActivity;
+import com.example.bl_mesh_msg.ui.PeerAdapter;
 import com.example.bl_mesh_msg.utils.Constants;
+import com.example.bl_mesh_msg.utils.SessionManager;
+import com.google.android.material.card.MaterialCardView;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
-public class MainActivity extends AppCompatActivity implements MeshManager.MeshEventListener {
+public class MainActivity extends AppCompatActivity {
 
     private static final int PERMISSION_REQUEST_CODE = 101;
 
-    private EditText etMyDeviceId, etTargetId, etMessageText;
-    private Button btnStartMesh, btnSend;
-    private TextView tvPeerCount, tvLogs;
-    private ScrollView scrollLogs;
-    private RecyclerView rvMessages;
-
-    private MessageAdapter messageAdapter;
+    private SessionManager sessionManager;
     private MeshManager meshManager;
-    private final Set<String> discoveredPeers = new HashSet<>();
+    private PeerAdapter peerAdapter;
+
+    private TextView tvHeaderName;
+    private TextView tvHeaderMeta;
+    private TextView tvMeshStatus;
+    private TextView tvPeerCountSummary;
+    private TextView tvEmptyPeers;
+    private RecyclerView rvPeers;
+
+    private final BroadcastReceiver meshBroadcastReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String action = intent.getAction();
+            if (Constants.ACTION_PEERS_UPDATED.equals(action)) {
+                refreshPeerList();
+            } else if (Constants.ACTION_MESSAGE_RECEIVED.equals(action)) {
+                String senderId = intent.getStringExtra(Constants.EXTRA_SENDER_ID);
+                String text = intent.getStringExtra(Constants.EXTRA_MESSAGE_TEXT);
+                Toast.makeText(MainActivity.this, "New message from " + senderId + ": " + text, Toast.LENGTH_SHORT).show();
+            }
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        sessionManager = new SessionManager(this);
+        if (!sessionManager.isLoggedIn()) {
+            redirectToLogin();
+            return;
+        }
+
         setContentView(R.layout.activity_main);
+        meshManager = MeshManager.getInstance(this);
 
         initViews();
-        checkAndRequestPermissions();
+        checkAndStartMeshService();
     }
 
     private void initViews() {
-        etMyDeviceId = findViewById(R.id.etMyDeviceId);
-        etTargetId = findViewById(R.id.etTargetId);
-        etMessageText = findViewById(R.id.etMessageText);
-        btnStartMesh = findViewById(R.id.btnStartMesh);
-        btnSend = findViewById(R.id.btnSend);
-        tvPeerCount = findViewById(R.id.tvPeerCount);
-        tvLogs = findViewById(R.id.tvLogs);
-        scrollLogs = findViewById(R.id.scrollLogs);
-        rvMessages = findViewById(R.id.rvMessages);
+        tvHeaderName = findViewById(R.id.tvHeaderName);
+        tvHeaderMeta = findViewById(R.id.tvHeaderMeta);
+        tvMeshStatus = findViewById(R.id.tvMeshStatus);
+        tvPeerCountSummary = findViewById(R.id.tvPeerCountSummary);
+        tvEmptyPeers = findViewById(R.id.tvEmptyPeers);
+        rvPeers = findViewById(R.id.rvPeers);
 
-        messageAdapter = new MessageAdapter();
-        rvMessages.setLayoutManager(new LinearLayoutManager(this));
-        rvMessages.setAdapter(messageAdapter);
+        Button btnLogout = findViewById(R.id.btnLogout);
+        Button btnToggleMesh = findViewById(R.id.btnToggleMesh);
+        Button btnOpenAuditLogs = findViewById(R.id.btnOpenAuditLogs);
+        MaterialCardView cardBroadcastChannel = findViewById(R.id.cardBroadcastChannel);
 
-        btnStartMesh.setOnClickListener(v -> {
-            String myId = etMyDeviceId.getText().toString().trim().toUpperCase();
-            if (myId.isEmpty()) {
-                Toast.makeText(this, "Enter a Device ID (e.g. A, B, C)", Toast.LENGTH_SHORT).show();
-                return;
-            }
+        tvHeaderName.setText(sessionManager.getFullName());
+        tvHeaderMeta.setText(sessionManager.getEmployeeId() + " • "
+                + sessionManager.getDepartment() + " • " + sessionManager.getRole());
 
-            if (meshManager == null) {
-                meshManager = new MeshManager(this, myId);
-                meshManager.setListener(this);
-                meshManager.startMesh();
-                btnStartMesh.setEnabled(false);
-                etMyDeviceId.setEnabled(false);
-                Toast.makeText(this, "Mesh Network active as Device " + myId, Toast.LENGTH_SHORT).show();
-            }
+        if (sessionManager.isAdmin()) {
+            btnOpenAuditLogs.setVisibility(View.VISIBLE);
+            btnOpenAuditLogs.setOnClickListener(v -> {
+                startActivity(new Intent(MainActivity.this, AuditLogActivity.class));
+            });
+        }
+
+        peerAdapter = new PeerAdapter(peer -> {
+            openChat(peer.getEmployeeId(), peer.getFullName());
+        });
+        rvPeers.setLayoutManager(new LinearLayoutManager(this));
+        rvPeers.setAdapter(peerAdapter);
+
+        cardBroadcastChannel.setOnClickListener(v -> {
+            openChat(Constants.BROADCAST_ID, "# Company-Wide Broadcast");
         });
 
-        btnSend.setOnClickListener(v -> {
-            if (meshManager == null) {
-                Toast.makeText(this, "Start the Mesh network first!", Toast.LENGTH_SHORT).show();
-                return;
-            }
+        btnToggleMesh.setOnClickListener(v -> {
+            meshManager.stopMesh();
+            checkAndStartMeshService();
+            Toast.makeText(this, "BLE Mesh Radio restarted", Toast.LENGTH_SHORT).show();
+        });
 
-            String targetId = etTargetId.getText().toString().trim().toUpperCase();
-            String text = etMessageText.getText().toString().trim();
-            String myId = etMyDeviceId.getText().toString().trim().toUpperCase();
-
-            if (targetId.isEmpty() || text.isEmpty()) {
-                Toast.makeText(this, "Enter Target ID and Message Text", Toast.LENGTH_SHORT).show();
-                return;
-            }
-
-            Message message = new Message(myId, targetId, text, Constants.DEFAULT_TTL);
-            messageAdapter.addMessage(message);
-            meshManager.sendMessage(message);
-            etMessageText.setText("");
+        btnLogout.setOnClickListener(v -> {
+            stopService(new Intent(this, MeshForegroundService.class));
+            meshManager.stopMesh();
+            sessionManager.logout();
+            redirectToLogin();
         });
     }
 
-    // --- MeshManager Callbacks ---
-
-    @Override
-    public void onMessageReceived(Message message) {
-        runOnUiThread(() -> {
-            messageAdapter.addMessage(message);
-            rvMessages.smoothScrollToPosition(messageAdapter.getItemCount() - 1);
-        });
+    private void openChat(String targetId, String targetName) {
+        Intent intent = new Intent(this, ChatActivity.class);
+        intent.putExtra(ChatActivity.EXTRA_TARGET_ID, targetId);
+        intent.putExtra(ChatActivity.EXTRA_TARGET_NAME, targetName);
+        startActivity(intent);
     }
 
-    @Override
-    public void onPeerDiscovered(String deviceAddress) {
-        runOnUiThread(() -> {
-            discoveredPeers.add(deviceAddress);
-            tvPeerCount.setText("ACTIVE_PEERS: " + discoveredPeers.size());
-        });
+    private void refreshPeerList() {
+        if (meshManager == null) return;
+        List<PeerNode> peers = meshManager.getActivePeers();
+        peerAdapter.updatePeers(peers);
+
+        int count = peers.size();
+        tvPeerCountSummary.setText(count + (count == 1 ? " colleague in direct BLE range" : " colleagues in direct BLE range"));
+        tvEmptyPeers.setVisibility(count == 0 ? View.VISIBLE : View.GONE);
+        rvPeers.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
+
+        if (meshManager.isRunning()) {
+            tvMeshStatus.setText("Mesh Radio: Active & Advertising");
+        } else {
+            tvMeshStatus.setText("Mesh Radio: Standby");
+        }
     }
 
-    @Override
-    public void onLogUpdate(String log) {
-        runOnUiThread(() -> {
-            tvLogs.append("\n" + log);
-            scrollLogs.post(() -> scrollLogs.fullScroll(ScrollView.FOCUS_DOWN));
-        });
-    }
-
-    // --- Permissions Management ---
-
-    private void checkAndRequestPermissions() {
-        List<String> requiredPermissions = new ArrayList<>();
+    private void checkAndStartMeshService() {
+        List<String> missingPermissions = new ArrayList<>();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
-                requiredPermissions.add(Manifest.permission.BLUETOOTH_SCAN);
+                missingPermissions.add(Manifest.permission.BLUETOOTH_SCAN);
             }
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED) {
-                requiredPermissions.add(Manifest.permission.BLUETOOTH_ADVERTISE);
+                missingPermissions.add(Manifest.permission.BLUETOOTH_ADVERTISE);
             }
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-                requiredPermissions.add(Manifest.permission.BLUETOOTH_CONNECT);
+                missingPermissions.add(Manifest.permission.BLUETOOTH_CONNECT);
             }
         }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            requiredPermissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            missingPermissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
         }
 
-        if (!requiredPermissions.isEmpty()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                missingPermissions.add(Manifest.permission.POST_NOTIFICATIONS);
+            }
+        }
+
+        if (!missingPermissions.isEmpty()) {
             ActivityCompat.requestPermissions(
                     this,
-                    requiredPermissions.toArray(new String[0]),
+                    missingPermissions.toArray(new String[0]),
                     PERMISSION_REQUEST_CODE
             );
+        } else {
+            startMeshForegroundService();
+        }
+    }
+
+    private void startMeshForegroundService() {
+        Intent serviceIntent = new Intent(this, MeshForegroundService.class);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent);
+        } else {
+            startService(serviceIntent);
+        }
+        meshManager.startMesh(sessionManager.getEmployeeId(), sessionManager.getFullName());
+        refreshPeerList();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PERMISSION_REQUEST_CODE) {
+            startMeshForegroundService();
         }
     }
 
     @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        if (meshManager != null) {
-            meshManager.stopMesh();
+    protected void onResume() {
+        super.onResume();
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Constants.ACTION_PEERS_UPDATED);
+        filter.addAction(Constants.ACTION_MESSAGE_RECEIVED);
+        ContextCompat.registerReceiver(this, meshBroadcastReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        refreshPeerList();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        try {
+            unregisterReceiver(meshBroadcastReceiver);
+        } catch (IllegalArgumentException ignored) {
         }
+    }
+
+    private void redirectToLogin() {
+        Intent intent = new Intent(this, LoginActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
     }
 }

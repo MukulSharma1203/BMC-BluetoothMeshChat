@@ -1,7 +1,6 @@
 package com.example.bl_mesh_msg.ble;
 
 import android.annotation.SuppressLint;
-import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCharacteristic;
@@ -29,21 +28,26 @@ public class GattServer {
 
     @SuppressLint("MissingPermission")
     public void startServer(Context context, ServerListener listener) {
+        stopServer();
         this.listener = listener;
-        BluetoothManager bluetoothManager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
-        if (bluetoothManager == null) return;
 
-        gattServer = bluetoothManager.openGattServer(context, new BluetoothGattServerCallback() {
+        BluetoothManager bluetoothManager = (BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        if (bluetoothManager == null) {
+            Log.e(TAG, "BluetoothManager unavailable.");
+            return;
+        }
+
+        gattServer = bluetoothManager.openGattServer(context.getApplicationContext(), new BluetoothGattServerCallback() {
             @Override
             public void onConnectionStateChange(BluetoothDevice device, int status, int newState) {
                 super.onConnectionStateChange(device, status, newState);
-                Log.d(TAG, "Device connection state changed: " + device.getAddress() + " state: " + newState);
+                Log.d(TAG, "Peer connection state: " + device.getAddress() + " -> " + newState);
             }
 
             @Override
             public void onMtuChanged(BluetoothDevice device, int mtu) {
                 super.onMtuChanged(device, mtu);
-                Log.d(TAG, "GattServer MTU changed to: " + mtu + " for device " + device.getAddress());
+                Log.d(TAG, "GattServer MTU updated to " + mtu + " for " + device.getAddress());
             }
 
             @Override
@@ -53,11 +57,11 @@ public class GattServer {
                                                      int offset, byte[] value) {
                 super.onCharacteristicWriteRequest(device, requestId, characteristic, preparedWrite, responseNeeded, offset, value);
 
-                if (responseNeeded) {
+                if (responseNeeded && gattServer != null) {
                     gattServer.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null);
                 }
 
-                if (Constants.CHARACTERISTIC_UUID.equals(characteristic.getUuid()) && value != null) {
+                if (Constants.CHARACTERISTIC_UUID.equals(characteristic.getUuid()) && value != null && value.length > 0) {
                     String messageStr = new String(value, StandardCharsets.UTF_8);
                     Log.d(TAG, "GATT Write received from " + device.getAddress() + ": " + messageStr);
 
@@ -92,9 +96,18 @@ public class GattServer {
     @SuppressLint("MissingPermission")
     public void stopServer() {
         if (gattServer != null) {
-            gattServer.close();
+            try {
+                gattServer.clearServices();
+                gattServer.close();
+            } catch (Exception e) {
+                Log.e(TAG, "Error closing GATT Server: " + e.getMessage());
+            }
             gattServer = null;
             Log.d(TAG, "GATT Server stopped.");
         }
+    }
+
+    public boolean isRunning() {
+        return gattServer != null;
     }
 }
