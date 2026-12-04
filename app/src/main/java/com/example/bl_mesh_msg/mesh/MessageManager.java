@@ -1,25 +1,40 @@
 package com.example.bl_mesh_msg.mesh;
 
-import android.util.Log;
-
 import com.example.bl_mesh_msg.model.Message;
 import com.example.bl_mesh_msg.utils.Constants;
 
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class MessageManager {
 
-    private static final String TAG = "MessageManager";
-    private final Set<String> seenMessageIds = Collections.synchronizedSet(new HashSet<>());
+    // 7 seconds: blocks immediate broadcast loops while allowing 10-second end-to-end retries
+    private static final long SEEN_WINDOW_MS = 7000L;
 
+    private final Map<String, Long> seenMessageTimestamps = new ConcurrentHashMap<>();
+
+    /**
+     * Returns true if this messageId was already seen within the active sliding window.
+     * Otherwise records the current timestamp and returns false.
+     */
     public boolean isDuplicate(String messageId) {
-        if (seenMessageIds.contains(messageId)) {
-            Log.d(TAG, "Duplicate message detected and dropped: " + messageId);
+        if (messageId == null || messageId.isEmpty()) {
             return true;
         }
-        seenMessageIds.add(messageId);
+
+        long now = System.currentTimeMillis();
+        pruneExpiredEntries(now);
+
+        Long lastSeen = seenMessageTimestamps.get(messageId);
+        if (lastSeen != null && (now - lastSeen) < SEEN_WINDOW_MS) {
+            return true;
+        }
+
+        seenMessageTimestamps.put(messageId, now);
         return false;
     }
 
@@ -27,45 +42,61 @@ public class MessageManager {
         if (message == null || message.getMessageId() == null) {
             return false;
         }
-
-        // 1. Drop duplicates (prevents infinite mesh loops)
-        if (isDuplicate(message.getMessageId())) {
-            return false;
-        }
-
-        // 2. Drop expired packets
         if (message.getTtl() <= 0) {
-            Log.d(TAG, "Message TTL expired (<= 0), dropping message: " + message.getMessageId());
             return false;
         }
-
-        return true;
-    }
-
-    public boolean isForMe(Message message, String myEmployeeId) {
-        if (message == null || message.getReceiverId() == null) return false;
-        return message.getReceiverId().equalsIgnoreCase(myEmployeeId)
-                || Constants.BROADCAST_ID.equalsIgnoreCase(message.getReceiverId());
+        return !isDuplicate(message.getMessageId());
     }
 
     public boolean isBroadcast(Message message) {
-        return message != null && Constants.BROADCAST_ID.equalsIgnoreCase(message.getReceiverId());
+        return message != null
+                && message.getReceiverId() != null
+                && Constants.BROADCAST_ID.equalsIgnoreCase(message.getReceiverId());
     }
 
+    public boolean isForMe(Message message, String myEmployeeId) {
+        if (message == null || message.getReceiverId() == null) {
+            return false;
+        }
+        return isBroadcast(message)
+                || (myEmployeeId != null && myEmployeeId.equalsIgnoreCase(message.getReceiverId()));
+    }
+
+    /**
+     * Decrements TTL by 1 while preserving the original messageId and metadata for relaying.
+     * Returns null if TTL reaches 0.
+     */
     public Message prepareForRelay(Message message) {
-        int newTtl = message.getTtl() - 1;
-        if (newTtl <= 0) {
-            Log.d(TAG, "Message TTL reached 0 after decrement. Will not relay.");
+        if (message == null) {
             return null;
         }
-        return new Message(
-                message.getMessageId(),
-                message.getSenderId(),
-                message.getSenderName(),
-                message.getReceiverId(),
-                message.getText(),
-                newTtl,
-                message.getTimestamp()
-        );
+        int nextTtl = message.getTtl() - 1;
+        if (nextTtl <= 0) {
+            return null;
+        }
+
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("messageId", message.getMessageId());
+            obj.put("senderId", message.getSenderId());
+            obj.put("senderName", message.getSenderName());
+            obj.put("receiverId", message.getReceiverId());
+            obj.put("text", message.getText());
+            obj.put("ttl", nextTtl);
+            obj.put("timestamp", message.getTimestamp());
+            return Message.jsonToMessage(obj.toString());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void pruneExpiredEntries(long now) {
+        List<String> keys = new ArrayList<>(seenMessageTimestamps.keySet());
+        for (String id : keys) {
+            Long seenAt = seenMessageTimestamps.get(id);
+            if (seenAt != null && (now - seenAt) >= SEEN_WINDOW_MS) {
+                seenMessageTimestamps.remove(id);
+            }
+        }
     }
 }

@@ -120,6 +120,8 @@ public class ChatActivity extends AppCompatActivity {
         if (Constants.BROADCAST_ID.equalsIgnoreCase(targetId)) {
             history = database.messageDao().getBroadcastMessages();
         } else {
+            // Send READ acknowledgements to the host whenever their messages are viewed
+            meshManager.sendReadReceiptsForPeer(targetId);
             history = database.messageDao().getConversation(myEmployeeId, targetId);
         }
 

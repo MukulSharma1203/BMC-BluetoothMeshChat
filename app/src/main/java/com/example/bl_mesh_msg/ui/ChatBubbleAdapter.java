@@ -54,7 +54,15 @@ public class ChatBubbleAdapter extends RecyclerView.Adapter<ChatBubbleAdapter.Bu
             holder.layoutSent.setVisibility(View.VISIBLE);
             holder.layoutReceived.setVisibility(View.GONE);
             holder.tvSentBody.setText(msg.content);
-            String statusLabel = msg.status != null ? msg.status : "SENT";
+
+            String statusLabel;
+            if ("READ".equalsIgnoreCase(msg.status)) {
+                statusLabel = "READ ✓✓";
+            } else if ("DELIVERED".equalsIgnoreCase(msg.status)) {
+                statusLabel = "DELIVERED ✓";
+            } else {
+                statusLabel = "SENT (Pending)";
+            }
             holder.tvSentMeta.setText(timeStr + " • " + statusLabel);
         } else {
             holder.layoutReceived.setVisibility(View.VISIBLE);

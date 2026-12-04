@@ -6,6 +6,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.bl_mesh_msg.R;
@@ -54,6 +55,20 @@ public class PeerAdapter extends RecyclerView.Adapter<PeerAdapter.PeerViewHolder
         holder.tvPeerId.setText("ID: " + peer.getEmployeeId());
         holder.tvPeerSignal.setText(peer.getProximityLabel());
 
+        if (peer.isOnline()) {
+            holder.tvPeerStatusBadge.setText("ONLINE");
+            holder.tvPeerStatusBadge.setBackgroundColor(
+                    ContextCompat.getColor(holder.itemView.getContext(), R.color.status_online_bg));
+            holder.tvPeerStatusBadge.setTextColor(
+                    ContextCompat.getColor(holder.itemView.getContext(), R.color.status_online));
+        } else {
+            holder.tvPeerStatusBadge.setText("OFFLINE");
+            holder.tvPeerStatusBadge.setBackgroundColor(
+                    ContextCompat.getColor(holder.itemView.getContext(), R.color.bg_input));
+            holder.tvPeerStatusBadge.setTextColor(
+                    ContextCompat.getColor(holder.itemView.getContext(), R.color.text_secondary));
+        }
+
         holder.itemView.setOnClickListener(v -> {
             if (listener != null) {
                 listener.onPeerClick(peer);
@@ -70,6 +85,7 @@ public class PeerAdapter extends RecyclerView.Adapter<PeerAdapter.PeerViewHolder
         final TextView tvPeerInitial;
         final TextView tvPeerName;
         final TextView tvPeerId;
+        final TextView tvPeerStatusBadge;
         final TextView tvPeerSignal;
 
         PeerViewHolder(@NonNull View itemView) {
@@ -77,6 +93,7 @@ public class PeerAdapter extends RecyclerView.Adapter<PeerAdapter.PeerViewHolder
             tvPeerInitial = itemView.findViewById(R.id.tvPeerInitial);
             tvPeerName = itemView.findViewById(R.id.tvPeerName);
             tvPeerId = itemView.findViewById(R.id.tvPeerId);
+            tvPeerStatusBadge = itemView.findViewById(R.id.tvPeerStatusBadge);
             tvPeerSignal = itemView.findViewById(R.id.tvPeerSignal);
         }
     }

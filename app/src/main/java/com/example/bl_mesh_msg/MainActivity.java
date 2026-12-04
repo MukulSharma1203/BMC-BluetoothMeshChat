@@ -8,8 +8,10 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -47,6 +49,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvMeshStatus;
     private TextView tvPeerCountSummary;
     private TextView tvEmptyPeers;
+    private EditText etManualTargetId;
     private RecyclerView rvPeers;
 
     private final BroadcastReceiver meshBroadcastReceiver = new BroadcastReceiver() {
@@ -60,6 +63,7 @@ public class MainActivity extends AppCompatActivity {
                 String senderId = intent.getStringExtra(Constants.EXTRA_SENDER_ID);
                 String text = intent.getStringExtra(Constants.EXTRA_MESSAGE_TEXT);
                 Toast.makeText(MainActivity.this, "New message from " + senderId + ": " + text, Toast.LENGTH_SHORT).show();
+                refreshPeerList();
             }
         }
     };
@@ -87,10 +91,12 @@ public class MainActivity extends AppCompatActivity {
         tvMeshStatus = findViewById(R.id.tvMeshStatus);
         tvPeerCountSummary = findViewById(R.id.tvPeerCountSummary);
         tvEmptyPeers = findViewById(R.id.tvEmptyPeers);
+        etManualTargetId = findViewById(R.id.etManualTargetId);
         rvPeers = findViewById(R.id.rvPeers);
 
         Button btnLogout = findViewById(R.id.btnLogout);
         Button btnToggleMesh = findViewById(R.id.btnToggleMesh);
+        Button btnManualChat = findViewById(R.id.btnManualChat);
         Button btnOpenAuditLogs = findViewById(R.id.btnOpenAuditLogs);
         MaterialCardView cardBroadcastChannel = findViewById(R.id.cardBroadcastChannel);
 
@@ -113,6 +119,26 @@ public class MainActivity extends AppCompatActivity {
 
         cardBroadcastChannel.setOnClickListener(v -> {
             openChat(Constants.BROADCAST_ID, "# Company-Wide Broadcast");
+        });
+
+        btnManualChat.setOnClickListener(v -> {
+            String targetId = etManualTargetId.getText().toString().trim().toUpperCase();
+            if (TextUtils.isEmpty(targetId)) {
+                etManualTargetId.setError("Enter an Employee ID");
+                return;
+            }
+            if (targetId.equalsIgnoreCase(sessionManager.getEmployeeId())) {
+                Toast.makeText(this, "You cannot message your own Employee ID", Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            PeerNode existingPeer = meshManager.getPeerByEmployeeId(targetId);
+            String targetName = (existingPeer != null && existingPeer.getFullName() != null)
+                    ? existingPeer.getFullName()
+                    : targetId;
+
+            etManualTargetId.setText("");
+            openChat(targetId, targetName);
         });
 
         btnToggleMesh.setOnClickListener(v -> {
@@ -138,13 +164,19 @@ public class MainActivity extends AppCompatActivity {
 
     private void refreshPeerList() {
         if (meshManager == null) return;
-        List<PeerNode> peers = meshManager.getActivePeers();
-        peerAdapter.updatePeers(peers);
+        List<PeerNode> directoryPeers = meshManager.getDirectoryPeers();
+        peerAdapter.updatePeers(directoryPeers);
 
-        int count = peers.size();
-        tvPeerCountSummary.setText(count + (count == 1 ? " colleague in direct BLE range" : " colleagues in direct BLE range"));
-        tvEmptyPeers.setVisibility(count == 0 ? View.VISIBLE : View.GONE);
-        rvPeers.setVisibility(count == 0 ? View.GONE : View.VISIBLE);
+        int onlineCount = 0;
+        for (PeerNode peer : directoryPeers) {
+            if (peer.isOnline()) {
+                onlineCount++;
+            }
+        }
+
+        tvPeerCountSummary.setText(onlineCount + (onlineCount == 1 ? " colleague online in mesh" : " colleagues online in mesh"));
+        tvEmptyPeers.setVisibility(directoryPeers.isEmpty() ? View.VISIBLE : View.GONE);
+        rvPeers.setVisibility(directoryPeers.isEmpty() ? View.GONE : View.VISIBLE);
 
         if (meshManager.isRunning()) {
             tvMeshStatus.setText("Mesh Radio: Active & Advertising");

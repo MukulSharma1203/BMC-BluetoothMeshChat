@@ -20,6 +20,18 @@ public interface MessageDao {
     @Query("SELECT * FROM messages WHERE receiverId = 'ALL' ORDER BY timestamp ASC")
     List<MessageEntity> getBroadcastMessages();
 
+    @Query("SELECT * FROM messages ORDER BY timestamp ASC")
+    List<MessageEntity> getAllMessages();
+
+    @Query("SELECT * FROM messages WHERE senderId = :myId AND status = 'SENT' AND receiverId != 'ALL' ORDER BY timestamp ASC")
+    List<MessageEntity> getPendingMessages(String myId);
+
+    @Query("SELECT * FROM messages WHERE senderId = :peerId AND receiverId = :myId AND status != 'READ'")
+    List<MessageEntity> getUnreadIncomingMessages(String myId, String peerId);
+
+    @Query("SELECT status FROM messages WHERE messageId = :messageId LIMIT 1")
+    String getMessageStatus(String messageId);
+
     @Query("UPDATE messages SET status = :status WHERE messageId = :messageId")
     void updateMessageStatus(String messageId, String status);
 
